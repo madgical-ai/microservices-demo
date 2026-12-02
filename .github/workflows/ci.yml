@@ -16,7 +16,7 @@ permissions:
 env:
   AWS_REGION: us-east-1
   IMAGE_TAG: ${{ github.sha }}
-  PYTHON_VERSION: '3.11'
+  NODE_VERSION: '22'
 jobs:
   validate:
     name: Validate (lint & type-check)
@@ -25,16 +25,14 @@ jobs:
     steps:
     - name: Checkout
       uses: actions/checkout@v4
-    - name: Set up Python
-      uses: actions/setup-python@v5
+    - name: Set up Node
+      uses: actions/setup-node@v4
       with:
-        python-version: ${{ env.PYTHON_VERSION }}
+        node-version: ${{ env.NODE_VERSION }}
     - name: Install dependencies
-      run: |
-        pip install --break-system-packages -r requirements.txt
+      run: npm install
     - name: Execute lint
-      run: python -m py_compile $(git ls-files '*.py')
-      if: ${{ env.ACT != 'true' }}
+      run: npx eslint .
     - name: Execute type_check
       run: echo 'Executing type_check'
   test:
@@ -44,20 +42,18 @@ jobs:
     steps:
     - name: Checkout
       uses: actions/checkout@v4
-    - name: Set up Python
-      uses: actions/setup-python@v5
+    - name: Set up Node
+      uses: actions/setup-node@v4
       with:
-        python-version: ${{ env.PYTHON_VERSION }}
+        node-version: ${{ env.NODE_VERSION }}
     - name: Install dependencies
-      run: |
-        pip install --break-system-packages -r requirements.txt
+      run: npm install
     - name: Execute unit_test
-      run: python -m unittest discover -s tests -p 'test_*.py'
+      run: npm test
     - name: Execute integration_test
       run: echo 'Executing integration_test'
     - name: Execute coverage
       run: echo 'Executing coverage'
-      if: ${{ env.ACT != 'true' }}
     - name: Upload test artifacts
       uses: actions/upload-artifact@v4
       if: always()
@@ -74,17 +70,16 @@ jobs:
     steps:
     - name: Checkout
       uses: actions/checkout@v4
-    - name: Set up Python
-      uses: actions/setup-python@v5
+    - name: Set up Node
+      uses: actions/setup-node@v4
       with:
-        python-version: ${{ env.PYTHON_VERSION }}
+        node-version: ${{ env.NODE_VERSION }}
     - name: Install dependencies
-      run: |
-        pip install --break-system-packages -r requirements.txt
+      run: npm install
     - name: Install security tools
       run: |
-        pip install --break-system-packages semgrep
-        pip install --break-system-packages ruff
+        npm install -g semgrep
+        npm install -g ruff
     - name: Execute dependency_scan
       uses: aquasecurity/trivy-action@v0.36.0
       with:
