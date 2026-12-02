@@ -30,8 +30,10 @@ jobs:
       with:
         node-version: ${{ env.NODE_VERSION }}
     - name: Install dependencies
+      working-directory: frontend
       run: npm install
     - name: Execute lint
+      working-directory: frontend
       run: npx eslint .
     - name: Execute type_check
       run: echo 'Executing type_check'
@@ -47,8 +49,10 @@ jobs:
       with:
         node-version: ${{ env.NODE_VERSION }}
     - name: Install dependencies
+      working-directory: frontend
       run: npm install
     - name: Execute unit_test
+      working-directory: frontend
       run: npm test
     - name: Execute integration_test
       run: echo 'Executing integration_test'
@@ -75,6 +79,7 @@ jobs:
       with:
         node-version: ${{ env.NODE_VERSION }}
     - name: Install dependencies
+      working-directory: frontend
       run: npm install
     - name: Install security tools
       run: |
