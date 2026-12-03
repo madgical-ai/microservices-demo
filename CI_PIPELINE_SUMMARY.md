@@ -1,142 +1,155 @@
 # CI/CD Pipeline Walkthrough
 
-This document explains the GitHub Actions workflow that runs on push to `main` and pull requests targeting `main`. It automates code quality checks, testing, security scanning, container image build, and deployment to AWS ECS.
+This document explains the GitHub Actions workflow that validates, tests, scans, builds, and deploys the application to AWS ECS.
 
 ## Prerequisites
 
-Before the pipeline can run successfully, the following must be in place:
+Before CI can run successfully, the following must be in place:
 
-- **Runtime & Tooling**:
-  - Python 3.11 (used in validate, test, security jobs)
-  - Node.js 22 and 20 (for frontend and auth-service Docker builds, but not used in CI directly)
-  - Docker (for building images)
-  - AWS CLI and jq (used in deployment steps)
+### Runtime & Toolchain
+- **Python 3.11** (set via `PYTHON_VERSION` env) — used in validate, test, security jobs
+- **Node.js** (for Docker builds only — `node:22-alpine` and `node:20-slim` base images)
+- **Docker** with Buildx support (build job)
+- **jq** (used in deploy jobs to process task definitions)
 
-- **Docker Base Images** (from Dockerfiles):
-  - `python:3.11-slim` (data-service)
-  - `node:22-alpine` (frontend)
-  - `node:20-slim` (auth-service)
+### Docker Base Images
+- `python:3.11-slim` — used by `data-service/Dockerfile` (build job)
+- `node:22-alpine` — used by `frontend/Dockerfile` (not built in this workflow)
+- `node:20-slim` — used by `auth-service/Dockerfile` (not built in this workflow)
 
-- **Exposed Ports**:
-  - data-service: 3000
-  - frontend: 3000
-  - auth-service: 4000
+### Exposed Ports
+- `data-service`: port **3000** (Dockerfile) — but `CONTAINER_PORT` env is set to **4000** (verify alignment)
+- `frontend`: port **3000**
+- `auth-service`: port **4000**
 
-- **System Packages**:
-  - `wget` and `sudo` (used to install Trivy)
-  - `jq` (used in deployment steps)
+### Required Environment Variables (set in workflow)
+- `IMAGE_TAG` = GitHub SHA
+- `REGISTRY` = `ghcr.io`
+- `AWS_REGION` = `us-east-1`
+- `PYTHON_VERSION` = `3.11`
+- `HOST_PORT` = `80`
+- `CONTAINER_PORT` = `4000`
 
-- **Environment Variables** (set in workflow):
-  - `IMAGE_TAG` (set to commit SHA)
-  - `AWS_REGION` (us-east-1)
-  - `PYTHON_VERSION` (3.11)
-  - `IMAGE_NAME` (microservices-dem-dev-ecr-200772)
+### Required Secrets
+- `GITHUB_TOKEN` (auto-provided)
+- `AWS_DEPLOY_ROLE_ARN` — IAM role for AWS credentials
+- `ECS_TASK_FAMILY` — ECS task definition family name
+- `ECS_SERVICE_NAME` — ECS service name
+- `ECS_CLUSTER_NAME` — ECS cluster name
+- `CONTAINER_NAME` — container name in the task definition
 
-- **Secrets** (must be configured in GitHub repository):
-  - `AWS_DEPLOY_ROLE_ARN` – IAM role to assume for AWS operations
-  - `ECR_REPOSITORY_URL` – ECR repository URL
-  - `ECS_TASK_FAMILY` – ECS task definition family
-  - `ECS_SERVICE_NAME` – ECS service name
-  - `ECS_CLUSTER_NAME` – ECS cluster name
-  - `CONTAINER_NAME` – Container name in task definition
+### System Packages / Dependencies
+- Python dependencies from `requirements.txt` (installed in validate, test, security jobs)
+- `semgrep` (installed via pip in security job)
+- `trivy` (via action)
+- `gitleaks` (via action)
 
-- **AWS Permissions**:
-  - The IAM role must have permissions to: ECR push/pull, ECS describe/update services, and task definition operations.
+### Permissions
+- `contents: read` (all jobs)
+- `id-token: write` (for AWS OIDC auth)
+- `packages: write` (build job only, for GHCR push)
 
-- **Repository Structure**:
-  - `data-service/Dockerfile` must exist (used in build job).
-  - `requirements.txt` at root (used in validate/test/security jobs).
-  - Test files under `tests/` with pattern `test_*.py`.
+---
 
 ## Pipeline Stages
 
 ### 1. Validate (lint & type-check)
-- **Purpose**: Ensure code syntax and type correctness.
+- **Purpose**: Catch syntax errors and type issues early.
 - **Steps**:
-  - Checkout code.
-  - Set up Python 3.11.
-  - Install dependencies from `requirements.txt`.
-  - Run `py_compile` on all Python files (lint).
-  - Run a placeholder type check (currently just echoes).
-- **Note**: The lint step is skipped when running locally with `act` (env `ACT`).
+  - Checkout code
+  - Set up Python 3.11
+  - Install dependencies from `requirements.txt`
+  - Run `py_compile` on all tracked `.py` files (skipped when running locally with `act`)
+  - Placeholder `type_check` step (currently just echoes)
 
 ### 2. Test (unit, integration, coverage)
-- **Purpose**: Run tests and generate coverage reports.
+- **Purpose**: Verify code correctness.
 - **Steps**:
-  - Checkout, setup Python, install dependencies.
-  - Run unit tests with `unittest`.
-  - Run integration tests (placeholder).
-  - Run coverage using `coverage` and generate XML report.
-  - Upload test artifacts (test results, coverage) as a GitHub artifact.
-- **Note**: Artifacts are uploaded even if tests fail (using `if: always()`).
+  - Checkout, Python setup, install dependencies
+  - Run unit tests via `unittest discover`
+  - Placeholder integration test step
+  - Placeholder coverage step (skipped in `act`)
+  - Upload test results and coverage as artifacts (even on failure)
 
 ### 3. Security (SAST, deps, secrets)
-- **Purpose**: Scan for vulnerabilities and secrets.
+- **Purpose**: Identify vulnerabilities and leaked secrets.
 - **Steps**:
-  - Checkout, setup Python, install dependencies.
-  - Install security tools: `trufflehog`, `semgrep`, and `trivy` (via .deb package).
-  - Run Trivy filesystem scan for HIGH/CRITICAL vulnerabilities.
-  - Run TruffleHog to scan for secrets (only verified, fails on findings).
-  - Run Semgrep with auto config for code scanning.
-- **Note**: Secret scan is skipped when running locally with `act`.
+  - Checkout, Python setup, install dependencies
+  - **Trivy** filesystem scan (HIGH/CRITICAL severity, fails on findings)
+  - **Gitleaks** secret scan (uses `GITHUB_TOKEN`)
+  - **Semgrep** code scan (installed via pip, `--config=auto`)
 
 ### 4. Build (build, push & scan image)
-- **Purpose**: Build Docker image, push to ECR, and scan it.
-- **Triggers**: Only on push to main or manual workflow dispatch (not on PRs).
-- **Depends on**: validate, test, security (all must pass).
+- **Runs after**: validate, test, security all pass
+- **Trigger**: push to `main` or manual dispatch (not on PRs)
+- **Purpose**: Build Docker image, push to GHCR, scan for vulnerabilities.
 - **Steps**:
-  - Checkout code.
-  - Configure AWS credentials using OIDC (assume role).
-  - Login to Amazon ECR.
-  - Build Docker image from `data-service/Dockerfile`.
-  - Tag image with commit SHA and `latest`.
-  - Push both tags to ECR.
-  - Scan the image with Trivy (fail on HIGH/CRITICAL).
-  - Upload build artifacts (reports, dist) if any.
-- **Note**: The image name is hardcoded; ensure it matches the ECR repo.
+  - Checkout, set up Buildx
+  - Log in to GHCR using `GITHUB_TOKEN`
+  - Normalize repository name to lowercase
+  - Build & push image from `data-service/Dockerfile` with tags: `{sha}` and `latest`
+  - **Trivy image scan** (HIGH/CRITICAL, fails on findings)
+  - Upload build artifacts (reports, dist)
 
-### 5. Deploy to Staging
-- **Purpose**: Deploy the built image to staging ECS service.
-- **Triggers**: Same as build (push or dispatch).
-- **Depends on**: build.
+### 5. Deploy-Staging
+- **Runs after**: build succeeds
+- **Trigger**: push to `main` or manual dispatch
+- **Environment**: `staging`
+- **Purpose**: Deploy to staging ECS cluster.
 - **Steps**:
-  - Checkout, configure AWS credentials, login to ECR.
-  - Download current task definition.
-  - Render new task definition with the new image.
-  - Deploy to ECS service and wait for stability.
-  - Run health check and smoke test (placeholders).
-  - Upload artifacts.
+  - Checkout
+  - Configure AWS credentials via OIDC role assumption
+  - Log in to Amazon ECR
+  - Download current task definition from ECS
+  - Render task definition with new image
+  - Deploy to ECS (waits for service stability)
+  - Placeholder health check and smoke test
+  - Upload artifacts
 
-### 6. Deploy to Production
-- **Purpose**: Deploy to production after staging succeeds.
-- **Depends on**: deploy-staging.
-- **Steps**: Similar to staging, but with production environment and health checks.
-- **Note**: No manual approval gate; automatic on push to main.
+### 6. Deploy-Production
+- **Runs after**: deploy-staging succeeds
+- **Trigger**: push to `main` or manual dispatch
+- **Environment**: `production`
+- **Purpose**: Deploy to production ECS cluster.
+- **Steps**: Same as staging (download task def, render, deploy, health check, smoke test, upload artifacts).
 
-### 7. Rollback
-- **Purpose**: Automatically trigger if production deployment fails.
-- **Triggers**: `if: failure()` on the deploy-production job.
+### 7. Rollback (on production failure)
+- **Runs after**: deploy-production **fails**
+- **Purpose**: Attempt recovery by forcing a new deployment.
 - **Steps**:
-  - Configure AWS credentials.
-  - Force a new deployment of the ECS service (this does not actually rollback to a previous image; it just restarts the service).
-- **Note**: This is a basic rollback; consider implementing a proper rollback to previous task definition.
+  - Configure AWS credentials
+  - Force new deployment on the ECS service
+  - Print ECS service events for debugging
+- **Note**: This does NOT roll back to a previous image — it just restarts the current deployment.
 
-### 8. Post-deploy Notification
-- **Purpose**: Placeholder for post-deployment notifications.
-- **Triggers**: Always after deploy-production (even on failure).
-- **Steps**: Echo a message.
+### 8. Post-Deploy (notification)
+- **Runs after**: deploy-production (always, even on failure)
+- **Purpose**: Placeholder for notifications or post-deployment tasks.
+- **Steps**: Echo placeholder.
+
+---
 
 ## How Stages Connect
 
-- **PRs**: Only validate, test, and security run (build and deploy are skipped).
-- **Push to main**: All stages run sequentially: validate → test → security → build → deploy-staging → deploy-production → post-deploy. If deploy-production fails, rollback runs.
-- **Concurrency**: Only one run per branch at a time; new runs cancel in-progress ones.
+```
+validate → test → security → build → deploy-staging → deploy-production → post-deploy
+                                        ↓ (on failure)
+                                      rollback
+```
+
+- **validate, test, security** run in parallel (no `needs` between them)
+- **build** waits for all three to pass
+- **deploy-staging** waits for build
+- **deploy-production** waits for staging
+- **rollback** triggers only if production deploy fails
+- **post-deploy** always runs after production deploy
 
 ## Important Notes
-- Several steps are placeholders (type_check, integration_test, health checks, smoke tests) and need real implementation.
-- The rollback step is not a true rollback; it just forces a new deployment.
-- Security scans may produce false positives; review and adjust thresholds if needed.
-- Ensure all secrets are set in GitHub repository settings before running the pipeline.
+
+- Several steps are placeholders (`echo`) and do not perform real checks — replace them with actual implementations.
+- The build job only uses `data-service/Dockerfile`; frontend and auth-service Dockerfiles are not built.
+- Port mismatch: Dockerfile exposes 3000, but `CONTAINER_PORT` is 4000 — verify ECS task definition port mappings.
+- Rollback is minimal and does not revert to a previous image version.
 
 ### Required GitHub Secrets
 
