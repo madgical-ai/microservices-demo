@@ -7,10 +7,10 @@ LABEL name="data-service"
 
 WORKDIR /app
 
-COPY requirements.txt ./
+COPY data-service/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY . .
+COPY data-service/ .
 
 EXPOSE 8000
 
