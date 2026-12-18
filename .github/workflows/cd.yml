@@ -90,9 +90,9 @@ jobs:
           echo "${{ secrets.GHCR_TOKEN }}" | docker login ghcr.io -u "${{ secrets.GHCR_USER }}" --password-stdin
         fi
         aws ecr get-login-password --region "${{ secrets.AWS_REGION }}" | docker login --username AWS --password-stdin "$ecr_registry"
-        # Verify ECR authentication before attempting push
-        if ! docker pull "$ecr_registry" >/dev/null 2>&1; then
-          echo "ECR authentication failed. Ensure the deploy role has the required ECR permissions (ecr:GetAuthorizationToken, ecr:BatchCheckLayerAvailability, ecr:InitiateLayerUpload, ecr:UploadLayerPart, ecr:CompleteLayerUpload, ecr:PutImage, ecr:BatchGetImage)." >&2
+        # Pre-flight check: verify ECR authentication and permissions before attempting push
+        if ! aws ecr describe-repositories --repository-names "${ecr_repo#*/}" --region "${{ secrets.AWS_REGION }}" >/dev/null 2>&1; then
+          echo "ERROR: ECR authentication or permissions check failed. Ensure the deploy role has the required ECR permissions (ecr:GetAuthorizationToken, ecr:BatchGetImage, ecr:InitiateLayerUpload, ecr:UploadLayerPart, ecr:CompleteLayerUpload, ecr:BatchCheckLayerAvailability, ecr:PutImage)." >&2
           exit 1
         fi
         tag="deploy-${{ github.run_id }}"
