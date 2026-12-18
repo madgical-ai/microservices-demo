@@ -24,14 +24,35 @@ LABEL name="frontend"
 
 COPY --from=builder /app/build /usr/share/nginx/html
 
-# Generate a self-contained nginx config that listens on 3000 and only serves
-# static files. The repo's nginx.conf proxies to auth-service/data-service,
-# which do not resolve inside this standalone frontend container and would
-# crash nginx at startup (host not found in upstream).
+# Generate a self-contained nginx config that listens on 3000, serves static
+# files, and proxies /api/auth/ and /api/data/ to the auth-service and
+# data-service containers using runtime DNS resolution so nginx starts
+# cleanly even before the upstream services resolve.
 RUN printf '%s\n' \
+  'resolver 169.254.169.253 127.0.0.11 valid=10s ipv6=off;' \
   'server {' \
   '    listen 3000;' \
   '    server_name localhost;' \
+  '' \
+  '    location /api/auth/ {' \
+  '        set $auth_upstream http://auth-service:4000;' \
+  '        rewrite ^/api/auth/(.*)$ /$1 break;' \
+  '        proxy_pass $auth_upstream;' \
+  '        proxy_set_header Host $host;' \
+  '        proxy_set_header X-Real-IP $remote_addr;' \
+  '        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;' \
+  '        proxy_set_header X-Forwarded-Proto $scheme;' \
+  '    }' \
+  '' \
+  '    location /api/data/ {' \
+  '        set $data_upstream http://data-service:8000;' \
+  '        rewrite ^/api/data/(.*)$ /$1 break;' \
+  '        proxy_pass $data_upstream;' \
+  '        proxy_set_header Host $host;' \
+  '        proxy_set_header X-Real-IP $remote_addr;' \
+  '        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;' \
+  '        proxy_set_header X-Forwarded-Proto $scheme;' \
+  '    }' \
   '' \
   '    location / {' \
   '        root /usr/share/nginx/html;' \
