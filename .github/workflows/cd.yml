@@ -70,9 +70,10 @@ jobs:
           exit 0
         fi
         ecr_registry="${ecr_repo%%/*}"
+        # Skip mirroring if the registry is a local/mock endpoint (e.g. localstack)
         case "$ecr_registry" in
           localhost|127.0.0.1|*localhost*|*127.0.0.1*)
-            echo "ECR registry is local/mock ($ecr_registry); skipping ECR mirror and using source image." >&2
+            echo "ECR_REPOSITORY_URL points to a local registry ($ecr_registry); skipping ECR mirror and using source image."
             echo "image=$src_img" >> "$GITHUB_OUTPUT"
             exit 0
             ;;
