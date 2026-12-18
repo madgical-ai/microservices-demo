@@ -92,7 +92,7 @@ jobs:
         aws ecr get-login-password --region "${{ secrets.AWS_REGION }}" | docker login --username AWS --password-stdin "$ecr_registry"
         # Pre-flight check: verify ECR authentication and permissions before attempting push
         if ! aws ecr describe-repositories --repository-names "${ecr_repo#*/}" --region "${{ secrets.AWS_REGION }}" >/dev/null 2>&1; then
-          echo "ERROR: ECR authentication or permissions check failed. Ensure the deploy role has the required ECR permissions (ecr:GetAuthorizationToken, ecr:BatchGetImage, ecr:InitiateLayerUpload, ecr:UploadLayerPart, ecr:CompleteLayerUpload, ecr:BatchCheckLayerAvailability, ecr:PutImage)." >&2
+          echo "ERROR: ECR repository '${ecr_repo#*/}' is not accessible. The deploy role may lack ecr:DescribeRepositories permission or the repository does not exist." >&2
           exit 1
         fi
         tag="deploy-${{ github.run_id }}"
