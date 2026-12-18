@@ -1,3 +1,4 @@
+name: CD
 on:
   workflow_run:
     workflows:
@@ -16,14 +17,13 @@ on:
 concurrency:
   group: deploy-${{ github.event.workflow_run.head_sha || inputs.image_tag }}
   cancel-in-progress: false
-name: CD
 permissions:
   contents: read
 jobs:
   deploy:
-    timeout-minutes: 30
     name: Deploy to staging
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion
       == 'success' }}
     permissions:
@@ -34,15 +34,31 @@ jobs:
     outputs:
       previous_task_def: ${{ steps.prev.outputs.task_def }}
       deploy_image: ${{ steps.ecr.outputs.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - service: frontend
+          env_key: FRONTEND
+          health_path: /
+          port: 3000
+        - service: auth-service
+          env_key: AUTH_SERVICE
+          health_path: /health
+          port: 4000
+        - service: data-service
+          env_key: DATA_SERVICE
+          health_path: /health
+          port: 8000
     steps:
     - uses: actions/checkout@v4
     - uses: actions/download-artifact@v4
+      if: github.event_name == 'workflow_run'
       with:
         name: deploy-contract-${{ matrix.service }}
         path: deploy-contract
         run-id: ${{ github.event.workflow_run.id }}
         github-token: ${{ secrets.GITHUB_TOKEN }}
-      if: github.event_name == 'workflow_run'
     - name: Resolve image from contract
       id: contract
       run: |
@@ -61,7 +77,7 @@ jobs:
         aws-region: ${{ secrets.AWS_REGION }}
     - name: Mirror image to ECR if configured
       id: ecr
-      run: |-
+      run: |
         set -euo pipefail
         src_img="${{ steps.contract.outputs.image }}"
         ecr_repo="${{ secrets.ECR_REPOSITORY_URL }}"
@@ -127,6 +143,14 @@ jobs:
           reports/**
           dist/**
         if-no-files-found: warn
+  healthcheck:
+    name: Post-deploy healthcheck
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -143,15 +167,8 @@ jobs:
           env_key: DATA_SERVICE
           health_path: /health
           port: 8000
-  healthcheck:
-    name: Post-deploy healthcheck
-    needs: deploy
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      id-token: write
     steps:
+    - uses: actions/checkout@v4
     - uses: aws-actions/configure-aws-credentials@v4
       with:
         role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
@@ -178,22 +195,6 @@ jobs:
           reports/**
           dist/**
         if-no-files-found: warn
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-        - service: frontend
-          env_key: FRONTEND
-          health_path: /
-          port: 3000
-        - service: auth-service
-          env_key: AUTH_SERVICE
-          health_path: /health
-          port: 4000
-        - service: data-service
-          env_key: DATA_SERVICE
-          health_path: /health
-          port: 8000
   promote_production:
     name: Promote to production
     needs:
@@ -206,16 +207,6 @@ jobs:
       contents: read
       id-token: write
     environment: production
-    steps:
-    - uses: aws-actions/configure-aws-credentials@v4
-      with:
-        role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
-        aws-region: ${{ secrets.AWS_REGION }}
-    - name: Confirm production ECS stability
-      run: |
-        set -euo pipefail
-        aws ecs wait services-stable --cluster "${{ secrets.ECS_CLUSTER_NAME }}" --services "${{ secrets.ECS_SERVICE_NAME }}"
-        echo "Promoted ${{ needs.deploy.outputs.deploy_image }} to production"
     strategy:
       fail-fast: false
       matrix:
@@ -232,6 +223,17 @@ jobs:
           env_key: DATA_SERVICE
           health_path: /health
           port: 8000
+    steps:
+    - uses: actions/checkout@v4
+    - uses: aws-actions/configure-aws-credentials@v4
+      with:
+        role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+        aws-region: ${{ secrets.AWS_REGION }}
+    - name: Confirm production ECS stability
+      run: |
+        set -euo pipefail
+        aws ecs wait services-stable --cluster "${{ secrets.ECS_CLUSTER_NAME }}" --services "${{ secrets.ECS_SERVICE_NAME }}"
+        echo "Promoted ${{ needs.deploy.outputs.deploy_image }} to production"
   rollback:
     name: Rollback on failure
     needs:
@@ -243,17 +245,6 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    steps:
-    - uses: aws-actions/configure-aws-credentials@v4
-      with:
-        role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
-        aws-region: ${{ secrets.AWS_REGION }}
-    - name: Rollback ECS service to previous task definition
-      run: |-
-        set -euo pipefail
-        aws ecs update-service --cluster "${{ secrets.ECS_CLUSTER_NAME }}" --service "${{ secrets.ECS_SERVICE_NAME }}" --task-definition "${{ needs.deploy.outputs.previous_task_def }}" --force-new-deployment
-        aws ecs wait services-stable --cluster "${{ secrets.ECS_CLUSTER_NAME }}" --services "${{ secrets.ECS_SERVICE_NAME }}"
-        echo "Rolled back to ${{ needs.deploy.outputs.previous_task_def }}"
     strategy:
       fail-fast: false
       matrix:
@@ -270,3 +261,15 @@ jobs:
           env_key: DATA_SERVICE
           health_path: /health
           port: 8000
+    steps:
+    - uses: actions/checkout@v4
+    - uses: aws-actions/configure-aws-credentials@v4
+      with:
+        role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+        aws-region: ${{ secrets.AWS_REGION }}
+    - name: Rollback ECS service to previous task definition
+      run: |-
+        set -euo pipefail
+        aws ecs update-service --cluster "${{ secrets.ECS_CLUSTER_NAME }}" --service "${{ secrets.ECS_SERVICE_NAME }}" --task-definition "${{ needs.deploy.outputs.previous_task_def }}" --force-new-deployment
+        aws ecs wait services-stable --cluster "${{ secrets.ECS_CLUSTER_NAME }}" --services "${{ secrets.ECS_SERVICE_NAME }}"
+        echo "Rolled back to ${{ needs.deploy.outputs.previous_task_def }}"
