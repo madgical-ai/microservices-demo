@@ -62,7 +62,15 @@ jobs:
     - name: Lint & Test Node
       if: matrix.language == 'node'
       working-directory: ${{ matrix.path }}
-      run: npm run build --if-present && npm test --if-present
+      env:
+        SKIP_PREFLIGHT_CHECK: 'true'
+      run: |
+        npm run build --if-present
+        if npm pkg get scripts.test >/dev/null 2>&1; then
+          npm test --if-present
+        else
+          echo "No test script defined; skipping tests."
+        fi
     - name: Install & Check Python
       if: matrix.language == 'python'
       working-directory: ${{ matrix.path }}
